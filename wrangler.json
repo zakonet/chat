@@ -1,7 +1,7 @@
 {
   "compatibility_date": "2025-04-01",
   "main": "src/server/index.ts",
-  "name": "cfworker-chat",
+  "name": "zakodevteam-chatroom",
   "migrations": [
     {
       "new_sqlite_classes": ["Chat"],
@@ -14,7 +14,7 @@
     "not_found_handling": "single-page-application"
   },
   "build": {
-    "command": "esbuild src/client/index.tsx --bundle --splitting --format=esm --platform=browser --outdir=public/dist"
+    "command": "npm run build:client"
   },
   "durable_objects": {
     "bindings": [

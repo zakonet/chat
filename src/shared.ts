@@ -5,7 +5,39 @@ export type ChatMessage = {
   role: "user" | "assistant";
 };
 
-export type Message =
+export type ClientMessage =
+  | {
+      type: "join";
+      user: string;
+    }
+  | {
+      type: "add";
+      id: string;
+      content: string;
+      role: "user" | "assistant";
+    }
+  | {
+      type: "update";
+      id: string;
+      content: string;
+      role: "user" | "assistant";
+    };
+
+export type ServerMessage =
+  | {
+      type: "presence";
+      users: string[];
+    }
+  | {
+      type: "joinAccepted";
+      user: string;
+      users: string[];
+      messages: ChatMessage[];
+    }
+  | {
+      type: "joinRejected";
+      reason: string;
+    }
   | {
       type: "add";
       id: string;
@@ -21,35 +53,6 @@ export type Message =
       role: "user" | "assistant";
     }
   | {
-      type: "all";
-      messages: ChatMessage[];
+      type: "error";
+      reason: string;
     };
-
-export const names = [
-  "Alice",
-  "Bob",
-  "Charlie",
-  "David",
-  "Eve",
-  "Frank",
-  "Grace",
-  "Heidi",
-  "Ivan",
-  "Judy",
-  "Kevin",
-  "Linda",
-  "Mallory",
-  "Nancy",
-  "Oscar",
-  "Peggy",
-  "Quentin",
-  "Randy",
-  "Steve",
-  "Trent",
-  "Ursula",
-  "Victor",
-  "Walter",
-  "Xavier",
-  "Yvonne",
-  "Zoe",
-];
