@@ -9,11 +9,20 @@ import type { ChatMessage, ClientMessage, ServerMessage } from "../shared";
 
 type ChatConnectionState = {
   user?: string;
+  messageTimestamps?: readonly number[];
 };
 
 const USERNAME_MIN_LENGTH = 2;
 const USERNAME_MAX_LENGTH = 20;
 const MESSAGE_MAX_LENGTH = 2000;
+const MESSAGE_ID_MAX_LENGTH = 64;
+const RAW_MESSAGE_MAX_LENGTH = 8192;
+// Only the most recent messages are sent to a joining client, and each room
+// retains a bounded history so storage and join payloads stay predictable.
+const HISTORY_LIMIT = 200;
+const RETENTION_LIMIT = 1000;
+const RATE_LIMIT_WINDOW_MS = 10_000;
+const RATE_LIMIT_MAX_MESSAGES = 20;
 
 function normalizeUsername(value: unknown) {
   if (typeof value !== "string") {
@@ -37,7 +46,7 @@ function normalizeUsernameKey(user: string) {
 }
 
 function parseClientMessage(message: WSMessage) {
-  if (typeof message !== "string") {
+  if (typeof message !== "string" || message.length > RAW_MESSAGE_MAX_LENGTH) {
     return null;
   }
 
@@ -71,8 +80,13 @@ export class Chat extends Server<Env> {
     );
 
     this.messages = this.ctx.storage.sql
-      .exec<ChatMessage>(`SELECT id, user, role, content FROM messages`)
-      .toArray();
+      .exec<ChatMessage>(
+        `SELECT id, user, role, content FROM messages
+         ORDER BY rowid DESC LIMIT ?`,
+        RETENTION_LIMIT,
+      )
+      .toArray()
+      .reverse();
   }
 
   onClose(connection: Connection<ChatConnectionState>) {
@@ -130,14 +144,14 @@ export class Chat extends Server<Env> {
       return;
     }
 
-    connection.setState({ user });
+    connection.setState({ ...connection.state, user });
     const users = this.getActiveUsers();
 
     this.sendMessage(connection, {
       type: "joinAccepted",
       user,
       users,
-      messages: this.messages,
+      messages: this.messages.slice(-HISTORY_LIMIT),
     });
     this.broadcastPresence([connection.id]);
   }
@@ -156,14 +170,36 @@ export class Chat extends Server<Env> {
       `INSERT INTO messages (id, user, role, content)
        VALUES (?, ?, ?, ?)
        ON CONFLICT (id) DO UPDATE SET
-         user = excluded.user,
-         role = excluded.role,
          content = excluded.content`,
       message.id,
       message.user,
       message.role,
       message.content,
     );
+
+    if (this.messages.length > RETENTION_LIMIT) {
+      this.messages = this.messages.slice(-RETENTION_LIMIT);
+      this.ctx.storage.sql.exec(
+        `DELETE FROM messages WHERE rowid NOT IN (
+           SELECT rowid FROM messages ORDER BY rowid DESC LIMIT ?
+         )`,
+        RETENTION_LIMIT,
+      );
+    }
+  }
+
+  isRateLimited(connection: Connection<ChatConnectionState>) {
+    const now = Date.now();
+    const recent = (connection.state?.messageTimestamps ?? []).filter(
+      (timestamp) => now - timestamp < RATE_LIMIT_WINDOW_MS,
+    );
+    if (recent.length >= RATE_LIMIT_MAX_MESSAGES) {
+      connection.setState({ ...connection.state, messageTimestamps: recent });
+      return true;
+    }
+    recent.push(now);
+    connection.setState({ ...connection.state, messageTimestamps: recent });
+    return false;
   }
 
   handleChatMessage(
@@ -171,7 +207,6 @@ export class Chat extends Server<Env> {
     message: Extract<ClientMessage, { type: "add" | "update" }>,
   ) {
     const user = connection.state?.user;
-    const content = message.content.trim();
 
     if (!user) {
       this.sendMessage(connection, {
@@ -181,6 +216,15 @@ export class Chat extends Server<Env> {
       return;
     }
 
+    if (typeof message.content !== "string") {
+      this.sendMessage(connection, {
+        type: "error",
+        reason: "无法识别的消息格式。",
+      });
+      return;
+    }
+
+    const content = message.content.trim();
     if (!content || content.length > MESSAGE_MAX_LENGTH) {
       this.sendMessage(connection, {
         type: "error",
@@ -189,11 +233,57 @@ export class Chat extends Server<Env> {
       return;
     }
 
+    if (
+      message.id !== undefined &&
+      (typeof message.id !== "string" ||
+        message.id.length === 0 ||
+        message.id.length > MESSAGE_ID_MAX_LENGTH ||
+        /[\u0000-\u001f\u007f]/.test(message.id))
+    ) {
+      this.sendMessage(connection, {
+        type: "error",
+        reason: "无法识别的消息格式。",
+      });
+      return;
+    }
+
+    const existingMessage = message.id
+      ? this.messages.find((m) => m.id === message.id)
+      : undefined;
+
+    if (message.type === "update" && !existingMessage) {
+      this.sendMessage(connection, {
+        type: "error",
+        reason: "要修改的消息不存在。",
+      });
+      return;
+    }
+
+    // A message ID must never let one user overwrite another user's message,
+    // whether the request is labelled "add" or "update".
+    if (existingMessage && existingMessage.user !== user) {
+      this.sendMessage(connection, {
+        type: "error",
+        reason: "只能修改自己发送的消息。",
+      });
+      return;
+    }
+
+    if (this.isRateLimited(connection)) {
+      this.sendMessage(connection, {
+        type: "error",
+        reason: "发送太频繁了，请稍后再试。",
+      });
+      return;
+    }
+
     const chatMessage: ChatMessage = {
       id: message.id || crypto.randomUUID(),
       content,
       user,
-      role: message.role === "assistant" ? "assistant" : "user",
+      // The role is assigned by the server; clients cannot claim to be the
+      // assistant.
+      role: "user",
     };
 
     this.saveMessage(chatMessage);
