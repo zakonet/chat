@@ -28,7 +28,7 @@
     "wrangler": "4.16.1"
   },
   "scripts": {
-    "build:client": "esbuild src/client/index.ts --bundle --splitting --format=esm --platform=browser --outdir=public/dist",
+    "build:client": "esbuild src/client/index.ts --bundle --splitting --minify --format=esm --platform=browser --outdir=public/dist",
     "cf-typegen": "wrangler types ./src/server/worker-configuration.d.ts",
     "check": "tsc --project src/client && tsc --project src/server && wrangler deploy --dry-run",
     "deploy": "wrangler deploy",

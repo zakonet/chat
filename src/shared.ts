@@ -12,15 +12,13 @@ export type ClientMessage =
     }
   | {
       type: "add";
-      id: string;
+      id?: string;
       content: string;
-      role: "user" | "assistant";
     }
   | {
       type: "update";
       id: string;
       content: string;
-      role: "user" | "assistant";
     };
 
 export type ServerMessage =

@@ -402,9 +402,8 @@ const ChatRoom = defineComponent({
 
       sendPayload({
         type: "add",
-        id: nanoid(8),
+        id: nanoid(16),
         content,
-        role: "user",
       });
       draft.value = "";
     }
